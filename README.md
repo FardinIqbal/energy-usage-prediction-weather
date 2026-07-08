@@ -1,107 +1,103 @@
-# Energy Usage Prediction and Weather Analytics
+# Energy Demand Forecasting
 
-Advanced Data Engineering, Statistical Learning & Appliance‑Level Load Characterisation
+Weather-driven residential energy-demand modelling. One year of hourly smart-meter data fused with co-located weather observations, aggregated to daily resolution, and pushed through two supervised learners: OLS regression for continuous load forecasting and logistic regression for demand-response classification.
 
----
-
-## Abstract
-
-This project delivers an end‑to‑end analytical pipeline that quantifies and models the relationship between residential energy demand and local meteorological conditions. Hourly smart‑meter data are merged with high‑resolution weather observations, aggregated to daily granularity, and used to build two supervised learning systems:
-
-* **Multiple Linear Regression** for quantitative forecasting of daily energy consumption.
-* **Logistic Regression** for binary discrimination of high‑temperature days (≥ 35 °C).
-
-A supplementary load‑disaggregation experiment characterises diurnal appliance behaviour (refrigerator and dryer), revealing load‑shifting opportunities for demand‑response programmes.
+- Records: 365 daily rows (1 Jan 2014 - 31 Dec 2014)
+- Missingness: 0
+- Linear Regression RMSE: 10.73 kW
+- Logistic Regression F1: 0.5909
+- Language: Python 3.11+
+- Status: archived academic release, reproducible end-to-end
 
 ---
 
-## Repository Layout
+## What it is
 
-```text
-.
-├── data/                         # Raw and processed CSV artefacts
-│   └── merged_energy_weather.csv
-├── notebook/
-│   └── energy_weather_analysis.ipynb
-├── script/
-│   └── predict_energy_usage.py
-├── results/
-│   ├── energy_usage_predictions_linear.csv
-│   ├── high_temperature_classification_logistic.csv
-│   ├── fridge_usage_day_night.png
-│   └── dryer_usage_day_night.png
-├── report/
-│   └── energy_weather_report.pdf
-├── .gitignore
-└── README.md
-```
+An end-to-end pipeline that quantifies how residential electricity consumption responds to local weather. The project answers two questions:
+
+1. How well can daily total load be predicted from weather alone? (regression)
+2. Can the same feature set discriminate high-temperature days at a useful rate? (classification, proxy for demand-response dispatch)
+
+A third module disaggregates appliance-level telemetry (refrigerator, dryer) into day/night profiles, surfacing load-shifting candidates for time-of-use tariffs.
 
 ---
 
-## Data Sources
+## Data pipeline
 
-| Stream  | Granularity                     | Period              | Key Fields                                      | Imputation      |
-| ------- | ------------------------------- | ------------------- | ----------------------------------------------- | --------------- |
-| Energy  | Hourly smart‑meter (`use [kW]`) | 1 Jan – 31 Dec 2014 | Device‑level sub‑circuits                       | None (complete) |
-| Weather | 5‑min API snapshots (DarkSky)   | 1 Jan – 31 Dec 2014 | Temperature, RH, Pressure, Wind, Cloud, Precip. | None (complete) |
+| Stream  | Source          | Cadence          | Period                 | Aggregation     |
+| ------- | --------------- | ---------------- | ---------------------- | --------------- |
+| Energy  | Hourly smart meter (`use [kW]`) | 1 h | 2014-01-01 to 2014-12-31 | sum to daily    |
+| Weather | DarkSky API snapshots           | 5 min | 2014-01-01 to 2014-12-31 | mean to daily   |
 
-Hourly observations were synchronised to daily resolution via mean (weather) and sum (energy). The outer merge on `date` produced 365 fully populated records (zero missingness).
+Steps:
 
----
-
-## Feature Engineering
-
-* Thermodynamic: temperature, dew‑point
-* Atmospheric: pressure, precipitation intensity/probability, cloud cover
-* Optical: visibility
-* Kinematic: wind speed, wind bearing
-* Temporal: Unix epoch time
-
-Wind bearing was examined with sine–cosine decomposition; retained raw after no material performance gain. Continuous predictors were z‑standardised where required.
+1. Load raw CSVs, validate path safety, coerce Unix timestamps to dates.
+2. Collapse hourly energy to daily totals, 5-min weather to daily means.
+3. Outer-merge on `date`. Result: 365 rows, zero nulls.
+4. Engineer predictors: temperature, dew point, pressure, humidity, cloud cover, precipitation intensity + probability, visibility, wind speed, wind bearing, Unix epoch time.
+5. Optional sine-cosine decomposition of wind bearing (tested, discarded - no gain).
+6. Z-standardise continuous predictors where required by the estimator.
 
 ---
 
-## Modelling Protocol
+## Models
 
-### Regression Task
+### Linear regression - continuous load
 
-| Item         | Specification                  |
-| ------------ | ------------------------------ |
-| Train window | 334 days (Jan–Nov)             |
-| Test window  | 31 days (Dec)                  |
-| Estimator    | Ordinary Least Squares         |
-| Validation   | Forward hold‑out               |
-| Metric       | Root Mean Squared Error (RMSE) |
-| Result       | RMSE = **10.73 kW**            |
+| Item        | Value                          |
+| ----------- | ------------------------------ |
+| Estimator   | Ordinary Least Squares         |
+| Train split | 334 days (Jan - Nov)           |
+| Test split  | 31 days (Dec, forward hold-out)|
+| Target      | Daily total `use [kW]`         |
+| Metric      | RMSE                           |
+| Result      | **10.73 kW**                   |
 
-### Classification Task
+December residuals concentrate around holiday weeks, suggesting missing calendar covariates.
 
-| Item                  | Specification                                        |
-| --------------------- | ---------------------------------------------------- |
-| Positive class        | `temperature ≥ 35 °C`                                |
-| Class balance (train) | 24 % low / 76 % high                                 |
-| Estimator             | Logistic Regression (`liblinear`, `max_iter = 1000`) |
-| Metric                | F1‑Score                                             |
-| Result                | F1 = **0.5909**                                      |
+### Logistic regression - demand-response classification
 
-Class imbalance was preserved to reflect the natural prior; no oversampling applied.
+| Item            | Value                                  |
+| --------------- | -------------------------------------- |
+| Positive class  | `temperature >= 35 C`                  |
+| Train prior     | 24% low / 76% high (preserved, no SMOTE) |
+| Estimator       | Logistic Regression (`liblinear`, `max_iter=1000`) |
+| Metric          | F1-score                               |
+| Result          | **0.5909**                             |
 
----
-
-## Appliance Load Characterisation
-
-| Device       | Day (06:00–18:00) kWh | Night (19:00–05:00) kWh | Day : Night |
-| ------------ | --------------------- | ----------------------- | ----------- |
-| Refrigerator | 721.76                | 567.04                  | 1.27        |
-| Dryer        | 981.84                | 228.77                  | 4.29        |
-
-The dryer’s pronounced daytime peak indicates scope for demand‑response or TOU tariff optimisation.
+The high-temperature label is a proxy for peak-demand dispatch windows. F1 was chosen over accuracy because the class prior is skewed; accuracy would reward the majority-class trivial classifier.
 
 ---
 
-## Reproducibility
+## Appliance load profiling
 
-1. Create environment
+Per-circuit sub-meter aggregation over the full year, partitioned into day (06:00 - 18:00) vs night (19:00 - 05:00).
+
+| Device       | Day kWh | Night kWh | Day : Night |
+| ------------ | ------- | --------- | ----------- |
+| Refrigerator | 721.76  | 567.04    | 1.27        |
+| Dryer        | 981.84  | 228.77    | 4.29        |
+
+The dryer's 4.29x daytime skew is the headline demand-response candidate: shifting even 20% of dryer cycles to off-peak hours is a measurable grid-side win.
+
+---
+
+## Results
+
+| Task              | Metric | Value      |
+| ----------------- | ------ | ---------- |
+| Daily load forecast | RMSE | 10.73 kW   |
+| High-temp day classification | F1 | 0.5909 |
+| Fridge day:night ratio | ratio | 1.27    |
+| Dryer day:night ratio  | ratio | 4.29    |
+
+Generated CSVs land in `results/`:
+- `energy_usage_predictions_linear.csv` - held-out December predictions vs actuals
+- `high_temperature_classification_logistic.csv` - per-day class probabilities and labels
+
+---
+
+## Build and run
 
 ```bash
 python -m venv .venv
@@ -109,48 +105,73 @@ source .venv/bin/activate          # Windows: .\.venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-2. Execute full pipeline
+Run the full pipeline (merge -> train -> predict -> export):
 
 ```bash
 python script/predict_energy_usage.py
 ```
 
-3. Interactive exploration
+Interactive exploration:
 
 ```bash
 jupyter lab notebook/energy_weather_analysis.ipynb
 ```
 
-Generated artefacts will reproduce under `results/`.
+All artefacts under `results/` are regenerated deterministically on each run.
 
 ---
 
-## Requirements
+## Repository layout
 
-* Python ≥ 3.11
-* pandas ≥ 2.2
-* numpy ≥ 1.26
-* scikit‑learn ≥ 1.5
-* matplotlib ≥ 3.9
-* jupyterlab ≥ 4.1
+```text
+.
+├── notebook/
+│   └── energy_weather_analysis.ipynb
+├── script/
+│   └── predict_energy_usage.py
+├── results/
+│   ├── energy_usage_predictions_linear.csv
+│   └── high_temperature_classification_logistic.csv
+├── report/
+│   └── energy_weather_report.pdf
+├── requirements.txt
+├── CITATION.cff
+├── LICENSE
+└── README.md
+```
 
 ---
 
-## Future Work
+## Tech stack
 
-* Non‑linear learners (Gradient Boosting, Random Forest, XGBoost).
-* Holiday and event covariates to mitigate December residuals.
-* Hourly forecasting using sequence models (LSTM, N‑BEATS).
-* Cost‑sensitive or β‑F1 optimisation to address class imbalance.
+- Python 3.11+
+- pandas >= 2.2
+- numpy >= 1.26
+- scikit-learn >= 1.5
+- matplotlib >= 3.9
+- jupyterlab >= 4.1
+
+---
+
+## Academic context
+
+Coursework artefact from CSE 353 / Data Science & ML at Stony Brook University. Scope was deliberately constrained to linear methods to isolate the weather-to-load signal before introducing non-linear or sequence estimators. Deliverables: peer-reviewed report (`report/energy_weather_report.pdf`), reproducible script, and a notebook-first walkthrough for external readers.
+
+Natural extensions:
+
+- Non-linear learners: Gradient Boosting, Random Forest, XGBoost
+- Calendar covariates: holidays, school schedule, day-of-week interactions
+- Hourly sequence models: LSTM, N-BEATS, Temporal Fusion Transformer
+- Cost-sensitive or beta-F1 optimisation for the imbalanced classification task
 
 ---
 
 ## Citation
 
-Iqbal, F. (2025). *Quantifying Residential Energy Demand via Weather‑Driven Statistical Learning*. GitHub repository: [https://github.com/FardinIqbal/energy-usage-prediction-weather](https://github.com/FardinIqbal/energy-usage-prediction-weather)
+Iqbal, F. (2025). *Quantifying Residential Energy Demand via Weather-Driven Statistical Learning*. GitHub: https://github.com/FardinIqbal/energy-usage-prediction-weather
 
 ---
 
 ## License
 
-Distributed under the MIT License.
+MIT. See `LICENSE`.
